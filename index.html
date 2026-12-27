@@ -49,7 +49,7 @@
       border-radius: 8px;
       padding: 8px 12px;
     }
-    button { cursor: pointer; }
+    button { cursor: pointer; touch-action: manipulation; }
     button.primary { background: #0284c7; border-color: #0284c7; font-weight: 600; }
     button.danger { background: #7f1d1d; border-color: #991b1b; }
     main { max-width: 980px; margin: 0 auto; padding: 16px; }
@@ -231,4 +231,346 @@
       <div class="panel">
         <h3 style="margin-top:0">Синхронизация между телефоном и планшетом</h3>
         <p class="muted">
-          Этот автономный файл хранит данные локально в <code>localStorage</code>. Для переноса между устройствами без сервера используйте экспорт/импорт JSON или «Код дома» в метаданных бэкапа. Для автоматического
+          Данные хранятся локально в <code>localStorage</code>. Для переноса на планшет нажми
+          <strong>Экспорт JSON</strong> на iPhone, перекинь файл и выбери <strong>Импорт JSON</strong>.
+        </p>
+        <div class="form-grid" style="margin-top:12px">
+          <div>
+            <label class="muted">Код дома</label>
+            <input id="houseCodeInput" placeholder="Например, HAUS-1" style="width:100%" />
+          </div>
+          <div style="align-self:end">
+            <button type="button" class="primary" id="btnSaveHouseCode">Сохранить код</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    (() => {
+      const STORAGE_KEY = 'dom_tracker_v1';
+      const DAYS = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
+      const DAY_MS = 86400000;
+
+      const defaultState = () => ({
+        houseCode: 'DOM-01',
+        categories: [
+          { id: 'home', name: 'Дом', icon: '🏠', color: '#38bdf8' },
+          { id: 'garden', name: 'Сад', icon: '🌿', color: '#22c55e' },
+          { id: 'tech', name: 'Техника', icon: '⚙️', color: '#f59e0b' }
+        ],
+        tasks: [],
+        history: []
+      });
+
+      let state = loadState();
+      let activeTab = 'tasks';
+
+      function loadState() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (!raw) return defaultState();
+          const parsed = JSON.parse(raw);
+          return {
+            ...defaultState(),
+            ...parsed,
+            categories: Array.isArray(parsed.categories) && parsed.categories.length
+              ? parsed.categories
+              : defaultState().categories,
+            tasks: Array.isArray(parsed.tasks) ? parsed.tasks : [],
+            history: Array.isArray(parsed.history) ? parsed.history : []
+          };
+        } catch {
+          return defaultState();
+        }
+      }
+
+      function saveState() {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+        } catch {}
+      }
+
+      const $ = (id) => document.getElementById(id);
+
+      const weekdaysBox = $('weekdaysBox');
+      DAYS.forEach((d, idx) => {
+        const lbl = document.createElement('label');
+        lbl.innerHTML = `<input type="checkbox" value="${idx}" /> ${d}`;
+        weekdaysBox.appendChild(lbl);
+      });
+
+      document.querySelectorAll('.tab').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          activeTab = btn.dataset.tab;
+          document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('active', b === btn));
+          ['tasks', 'categories', 'history', 'sync'].forEach((t) => {
+            $('tab-' + t).classList.toggle('hidden', t !== activeTab);
+          });
+          render();
+        });
+      });
+
+      function toggleModeFields() {
+        const mode = $('taskMode').value;
+        $('fieldInterval').classList.toggle('hidden', mode !== 'interval');
+        $('fieldWeekdays').classList.toggle('hidden', mode !== 'weekdays');
+        const isCounter = mode === 'counter';
+        $('fieldCounterCurrent').classList.toggle('hidden', !isCounter);
+        $('fieldCounterStep').classList.toggle('hidden', !isCounter);
+        $('fieldCounterUnit').classList.toggle('hidden', !isCounter);
+      }
+
+      $('taskMode').addEventListener('change', toggleModeFields);
+
+      $('btnOpenTaskForm').addEventListener('click', () => {
+        $('taskId').value = '';
+        $('taskForm').reset();
+        $('taskFormTitle').textContent = 'Новая задача';
+        weekdaysBox.querySelectorAll('input').forEach((i) => { i.checked = false; });
+        toggleModeFields();
+        $('taskFormPanel').classList.remove('hidden');
+      });
+
+      $('btnCancelTask').addEventListener('click', () => {
+        $('taskFormPanel').classList.add('hidden');
+      });
+
+      $('taskForm').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const id = $('taskId').value || 't_' + Date.now();
+        const existing = state.tasks.find((t) => t.id === id);
+        const weekdays = [...weekdaysBox.querySelectorAll('input:checked')].map((i) => Number(i.value));
+        const counterCurrent = Number($('taskCounterCurrent').value) || 0;
+        const task = {
+          id,
+          title: $('taskTitle').value.trim(),
+          categoryId: $('taskCategory').value,
+          mode: $('taskMode').value,
+          intervalDays: Math.max(1, Number($('taskInterval').value) || 30),
+          weekdays,
+          counterCurrent,
+          counterStep: Math.max(1, Number($('taskCounterStep').value) || 1000),
+          counterLast: existing ? existing.counterLast : counterCurrent,
+          counterUnit: $('taskCounterUnit').value.trim() || 'км',
+          note: $('taskNote').value.trim(),
+          lastDone: existing ? existing.lastDone : new Date().toISOString()
+        };
+        if (existing) {
+          state.tasks = state.tasks.map((t) => (t.id === id ? task : t));
+        } else {
+          state.tasks.unshift(task);
+        }
+        saveState();
+        $('taskFormPanel').classList.add('hidden');
+        render();
+      });
+
+      $('catForm').addEventListener('submit', (e) => {
+        e.preventDefault();
+        state.categories.push({
+          id: 'c_' + Date.now(),
+          name: $('catName').value.trim(),
+          icon: $('catIcon').value.trim() || '📦',
+          color: $('catColor').value
+        });
+        saveState();
+        $('catForm').reset();
+        $('catIcon').value = '📦';
+        render();
+      });
+
+      $('btnSaveHouseCode').addEventListener('click', () => {
+        state.houseCode = $('houseCodeInput').value.trim() || 'DOM-01';
+        saveState();
+        render();
+      });
+
+      $('btnExport').addEventListener('click', () => {
+        const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `dom-tracker-${new Date().toISOString().slice(0, 10)}.json`;
+        a.click();
+        URL.revokeObjectURL(url);
+      });
+
+      $('btnImport').addEventListener('click', () => $('importFile').click());
+      $('importFile').addEventListener('change', async (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        try {
+          const data = JSON.parse(await file.text());
+          state = { ...defaultState(), ...data };
+          saveState();
+          render();
+        } catch {
+          alert('Некорректный JSON-файл');
+        }
+        e.target.value = '';
+      });
+
+      ['filterCategory', 'filterStatus', 'filterSearch'].forEach((id) => {
+        $(id).addEventListener('input', renderTasks);
+        $(id).addEventListener('change', renderTasks);
+      });
+
+      function getTaskStatus(t) {
+        if (t.mode === 'counter') {
+          const step = t.counterStep || 1000;
+          const used = Math.max(0, (t.counterCurrent || 0) - (t.counterLast || 0));
+          const pct = Math.min(100, Math.round((used / step) * 100));
+          if (used >= step) return { level: 'bad', text: `Просрочено (+${used - step} ${t.counterUnit})`, pct };
+          if (used >= step * 0.85) return { level: 'warn', text: `Скоро ТО (${used}/${step} ${t.counterUnit})`, pct };
+          return { level: 'ok', text: `В норме (${used}/${step} ${t.counterUnit})`, pct };
+        }
+        if (t.mode === 'weekdays') {
+          const todayIdx = (new Date().getDay() + 6) % 7;
+          const isToday = Array.isArray(t.weekdays) && t.weekdays.includes(todayIdx);
+          return isToday
+            ? { level: 'warn', text: 'Сегодня по расписанию', pct: 80 }
+            : { level: 'ok', text: 'По дням недели', pct: 25 };
+        }
+        const daysPassed = Math.max(0, (Date.now() - new Date(t.lastDone || Date.now()).getTime()) / DAY_MS);
+        const interval = t.intervalDays || 30;
+        const pct = Math.min(100, Math.round((daysPassed / interval) * 100));
+        if (daysPassed >= interval) {
+          return { level: 'bad', text: `Просрочено на ${Math.floor(daysPassed - interval)} дн.`, pct };
+        }
+        if (daysPassed >= interval * 0.85) {
+          return { level: 'warn', text: `Осталось ${Math.ceil(interval - daysPassed)} дн.`, pct };
+        }
+        return { level: 'ok', text: `В норме (осталось ${Math.ceil(interval - daysPassed)} дн.)`, pct };
+      }
+
+      function renderSelects() {
+        const prevCat = $('taskCategory').value;
+        const prevFilter = $('filterCategory').value;
+        const opts = state.categories.map((c) => `<option value="${c.id}">${c.icon} ${c.name}</option>`).join('');
+        $('taskCategory').innerHTML = opts;
+        $('filterCategory').innerHTML = `<option value="all">Все категории</option>` + opts;
+        if (prevCat && state.categories.some((c) => c.id === prevCat)) $('taskCategory').value = prevCat;
+        if (prevFilter && (prevFilter === 'all' || state.categories.some((c) => c.id === prevFilter))) {
+          $('filterCategory').value = prevFilter;
+        }
+      }
+
+      function escapeHtml(s) {
+        return String(s || '').replace(/[&<>"']/g, (m) => ({
+          '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        }[m]));
+      }
+
+      function renderTasks() {
+        const catFilter = $('filterCategory').value;
+        const statusFilter = $('filterStatus').value;
+        const q = $('filterSearch').value.trim().toLowerCase();
+
+        const filtered = state.tasks.filter((t) => {
+          if (catFilter !== 'all' && t.categoryId !== catFilter) return false;
+          if (q && !`${t.title} ${t.note || ''}`.toLowerCase().includes(q)) return false;
+          const st = getTaskStatus(t);
+          if (statusFilter === 'due' && st.level === 'ok') return false;
+          if (statusFilter === 'ok' && st.level !== 'ok') return false;
+          return true;
+        });
+
+        $('tasksGrid').innerHTML = filtered.length
+          ? filtered.map((t) => {
+              const cat = state.categories.find((c) => c.id === t.categoryId);
+              const st = getTaskStatus(t);
+              return `
+                <div class="card">
+                  <div class="card-top">
+                    <strong>${escapeHtml(t.title)}</strong>
+                    <span class="badge">${cat ? `${escapeHtml(cat.icon)} ${escapeHtml(cat.name)}` : 'Без категории'}</span>
+                  </div>
+                  <div class="status-${st.level}">${escapeHtml(st.text)}</div>
+                  <div class="bar"><div style="width:${st.pct}%"></div></div>
+                  ${t.note ? `<div class="muted">${escapeHtml(t.note)}</div>` : ''}
+                  <div class="actions">
+                    <button class="primary" data-done="${t.id}">Выполнено</button>
+                    <button data-edit="${t.id}">Изменить</button>
+                    <button class="danger" data-del="${t.id}">Удалить</button>
+                  </div>
+                </div>`;
+            }).join('')
+          : '<div class="muted">Задач пока нет. Нажми «+ Задача».</div>';
+      }
+
+      $('tasksGrid').addEventListener('click', (e) => {
+        const btn = e.target.closest('button');
+        if (!btn) return;
+        const doneId = btn.dataset.done;
+        const editId = btn.dataset.edit;
+        const delId = btn.dataset.del;
+
+        if (doneId) {
+          const t = state.tasks.find((x) => x.id === doneId);
+          if (!t) return;
+          t.lastDone = new Date().toISOString();
+          if (t.mode === 'counter') t.counterLast = t.counterCurrent;
+          state.history.unshift({ id: Date.now(), title: t.title, date: t.lastDone });
+          saveState();
+          render();
+        } else if (editId) {
+          const t = state.tasks.find((x) => x.id === editId);
+          if (!t) return;
+          $('taskId').value = t.id;
+          $('taskTitle').value = t.title;
+          $('taskCategory').value = t.categoryId;
+          $('taskMode').value = t.mode;
+          $('taskInterval').value = t.intervalDays || 30;
+          $('taskCounterCurrent').value = t.counterCurrent || 0;
+          $('taskCounterStep').value = t.counterStep || 1000;
+          $('taskCounterUnit').value = t.counterUnit || 'км';
+          $('taskNote').value = t.note || '';
+          weekdaysBox.querySelectorAll('input').forEach((i) => {
+            i.checked = Array.isArray(t.weekdays) && t.weekdays.includes(Number(i.value));
+          });
+          $('taskFormTitle').textContent = 'Редактировать задачу';
+          toggleModeFields();
+          $('taskFormPanel').classList.remove('hidden');
+        } else if (delId) {
+          state.tasks = state.tasks.filter((x) => x.id !== delId);
+          saveState();
+          render();
+        }
+      });
+
+      function renderCategories() {
+        $('categoriesGrid').innerHTML = state.categories.map((c) => `
+          <div class="card">
+            <div class="card-top">
+              <strong>${escapeHtml(c.icon)} ${escapeHtml(c.name)}</strong>
+              <span class="badge" style="border-color:${escapeHtml(c.color)}">${escapeHtml(c.color)}</span>
+            </div>
+          </div>`).join('');
+      }
+
+      function renderHistory() {
+        $('historyList').innerHTML = state.history.length
+          ? state.history.map((h) => `
+              <div class="history-item">
+                <span>${escapeHtml(h.title)}</span>
+                <span class="muted">${new Date(h.date).toLocaleString()}</span>
+              </div>`).join('')
+          : '<div class="muted">История пока пуста.</div>';
+      }
+
+      function render() {
+        $('houseInfo').textContent = `Локальное хранилище • Код дома: ${state.houseCode || '—'}`;
+        $('houseCodeInput').value = state.houseCode || '';
+        renderSelects();
+        renderTasks();
+        renderCategories();
+        renderHistory();
+      }
+
+      render();
+    })();
+  </script>
+</body>
+</html>
