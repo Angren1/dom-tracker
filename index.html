@@ -572,5 +572,54 @@
       render();
     })();
   </script>
+  <script>
+(() => {
+  const STORAGE_KEY = 'dom_tracker_cat_bg_v1';
+  const defaultMap = {
+    'Авто': './img/7BE2F48B-226C-4315-A7B4-D64DA16EBA0D.jpeg'
+  };
+
+  function getMap() {
+    try {
+      return { ...defaultMap, ...(JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}')) };
+    } catch {
+      return { ...defaultMap };
+    }
+  }
+
+  function applyBg(categoryName) {
+    const map = getMap();
+    const img = categoryName && map[categoryName] ? map[categoryName] : '';
+    let styleEl = document.getElementById('cat-bg-style');
+    if (!styleEl) {
+      styleEl = document.createElement('style');
+      styleEl.id = 'cat-bg-style';
+      document.head.appendChild(styleEl);
+    }
+    styleEl.textContent = img
+      ? `body::before{content:"";position:fixed;inset:0;z-index:-1;background:linear-gradient(rgba(15,23,42,.72),rgba(15,23,42,.82)),url("${img}") center/cover no-repeat;pointer-events:none;}`
+      : '';
+  }
+
+  window.setCategoryBg = (categoryName, path) => {
+    const map = getMap();
+    if (path) map[categoryName] = path.trim();
+    else delete map[categoryName];
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(map));
+    applyBg(categoryName);
+  };
+
+  document.addEventListener('click', (e) => {
+    const btn = e.target.closest('button, [role="tab"], .chip, .filter-btn');
+    if (!btn) return;
+    const text = btn.textContent.trim();
+    const map = getMap();
+    const match = Object.keys(map).find((k) => text.includes(k));
+    if (match) applyBg(match);
+  });
+
+  applyBg('Авто');
+})();
+</script>
 </body>
 </html>
